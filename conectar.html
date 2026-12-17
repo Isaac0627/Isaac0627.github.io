@@ -8,7 +8,11 @@
 <title>Conectar el deck</title>
 <link rel="stylesheet" href="estilo.css">
 <style>
-.boton { display: block; margin: var(--p8) 0; padding: var(--p4) var(--p6); border-radius: 99px; background: var(--titulo); color: var(--fondo); text-align: center; text-decoration: none; }
+.boton { display: block; margin: var(--p8) 0 var(--p4); padding: var(--p4) var(--p6); border-radius: 99px; background: var(--titulo); color: var(--fondo); text-align: center; text-decoration: none; }
+ol { margin: 0; padding: 0; list-style: none; counter-reset: n; }
+ol li { counter-increment: n; display: grid; grid-template-columns: 28px 1fr; }
+ol li::before { content: counter(n); color: var(--suave); }
+h2 { margin-top: var(--p8); }
 [hidden] { display: none; }
 </style>
 </head>
@@ -17,9 +21,27 @@
 <div role="status">
 <h1 class="frase" id="titulo">Conectar el deck</h1>
 <p class="entrada" id="texto">Un momento…</p>
-<ul id="lineas"></ul>
 </div>
-<a class="boton" id="boton" hidden>Elegir mi cuenta</a>
+
+<section id="antes" hidden>
+<p>No podrá ver tu correo, tus fotos ni tus archivos.</p>
+<h2>Google te avisará</h2>
+<p>Dirá que no ha verificado esta aplicación. Es normal: no es de una empresa. Para seguir:</p>
+<ol>
+<li>Elige tu cuenta</li>
+<li>Toca «Ir a isaac0627.github.io (no segura)»</li>
+<li>Marca «Seleccionar todo»</li>
+<li>Baja y toca «Continuar»</li>
+</ol>
+</section>
+
+<section id="despues" hidden>
+<p>El deck ya se está enterando.</p>
+<h2>Para apuntar tareas desde el móvil</h2>
+<p>Te falta una app gratis: Google Tasks. Al abrirla, entra con la misma cuenta que acabas de elegir. Si ya la tienes, puedes cerrar esta página.</p>
+</section>
+
+<a class="boton" id="boton" hidden></a>
 <noscript><p>Esta página necesita JavaScript.</p></noscript>
 <footer><a href="privacidad.html">Privacidad: qué hace Deck con tus datos</a></footer>
 </main>
@@ -27,39 +49,46 @@
 const PUENTE = 'https://script.google.com/macros/s/AKfycbyj3tkenUKqvgNL818PGpwFwIPrzAXd-F6bLB2K2UcPj7kZhPw81-88-nI55v4Ixv5G/exec';
 const VUELVE = 'https://isaac0627.github.io/conectar.html';
 const PERMISOS = ['openid', 'profile', 'https://www.googleapis.com/auth/calendar.readonly', 'https://www.googleapis.com/auth/tasks'];
+const APPLE = 'https://apps.apple.com/es/app/google-tasks/id1353634006';
+const ANDROID = 'https://play.google.com/store/apps/details?id=com.google.android.apps.tasks';
 const $ = id => document.getElementById(id);
 
-// Sin cuentas del navegador (credentials: 'omit'): con varias abiertas, Apps Script falla.
+// Sin las cuentas del navegador (credentials: 'omit'): con varias abiertas, Apps Script falla.
 async function pide(datos) {
   const r = await fetch(PUENTE, { method: 'POST', body: new URLSearchParams(datos), credentials: 'omit' });
   return r.json();
 }
-function ensena(titulo, texto, lineas = [], boton = '') {
+function ensena(titulo, texto, parte, boton, enlace) {
   $('titulo').textContent = titulo; $('texto').textContent = texto;
-  $('lineas').replaceChildren(...lineas.map(t => Object.assign(document.createElement('li'), { textContent: t })));
-  $('boton').hidden = !boton; if (boton) $('boton').textContent = boton;
+  $('antes').hidden = parte !== 'antes'; $('despues').hidden = parte !== 'despues';
+  $('boton').hidden = !boton;
+  if (boton) { $('boton').textContent = boton; $('boton').href = enlace; }
 }
-async function prepara(titulo, texto, lineas, boton) {
-  const { cliente } = await pide({ accion: 'inicio' });
-  if (!cliente) return ensena('Falta un paso', 'El script no tiene el ID de cliente.');
-  const estado = crypto.randomUUID(); localStorage.setItem('estado', estado);
-  $('boton').href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: cliente, redirect_uri: VUELVE,
-    response_type: 'code', access_type: 'offline', prompt: 'select_account consent', scope: PERMISOS.join(' '), state: estado });
-  ensena(titulo, texto, lineas, boton);
+const caducado = () => ensena('Este código ya no vale', 'Mira el deck: tendrá uno nuevo. Léelo otra vez con la cámara.');
+
+// s es el código del QR: dice a qué deck hay que avisar.
+async function prepara(s, titulo, texto) {
+  const r = await pide({ accion: 'abre', s });
+  if (r.caducado) return caducado();
+  ensena(titulo, texto, 'antes', 'Elegir mi cuenta', 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: r.cliente, redirect_uri: VUELVE, response_type: 'code', access_type: 'offline',
+    prompt: 'select_account consent', scope: PERMISOS.join(' '), state: s }));
 }
 async function empieza() {
-  const q = new URLSearchParams(location.search), codigo = q.get('code'), otra = 'Volver a intentarlo';
-  history.replaceState(null, '', location.pathname);          // el codigo no se queda en la barra
-  if (q.get('error')) return prepara('No se ha conectado', 'Google dice: ' + q.get('error'), [], otra);
-  if (!codigo) return prepara('Conectar el deck', 'Elige tu cuenta de Google y acepta.', [], 'Elegir mi cuenta');
-  if (q.get('state') !== localStorage.getItem('estado')) return prepara('Este enlace ya no vale', 'Empieza otra vez desde aquí.', [], otra);
-  localStorage.removeItem('estado');
+  const q = new URLSearchParams(location.search), codigo = q.get('code'), s = q.get('state') || location.hash.slice(1);
+  if (!s) return ensena('Conectar el deck', 'Esta página se abre con el código que enseña el deck. Léelo con la cámara del móvil.');
+  // El código de Google no se queda en la barra ni en el historial; el del deck sí, por si recarga.
+  history.replaceState(null, '', location.pathname + '#' + s);
+  if (q.get('error')) return prepara(s, 'No se ha conectado', 'No has dado el permiso. No pasa nada: puedes probar otra vez.');
+  if (!codigo) return prepara(s, 'Conectar el deck', 'El deck podrá ver tu calendario y tus tareas, tachar las que hagas y apuntar nuevas.');
   ensena('Conectando', 'Unos segundos…');
-  const r = await pide({ accion: 'recoge', code: codigo });
-  if (r.bien) return ensena(r.titulo, 'Ya puedes cerrar esta página.', r.lineas);
-  return prepara(r.titulo, '', r.lineas, otra);
+  const r = await pide({ accion: 'recoge', s, code: codigo });
+  if (r.caducado) return caducado();
+  if (!r.bien) return prepara(s, r.titulo, r.texto || 'Prueba otra vez.');
+  ensena(r.nombre ? 'Hola, ' + r.nombre : 'Conectado', 'Tu deck ya tiene tu calendario y tus tareas.', 'despues',
+    'Instalar Google Tasks', /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? APPLE : ANDROID);
 }
-empieza().catch(e => ensena('No he podido hablar con el script', 'Comprueba la conexión y recarga la página.', [String(e)]));
+empieza().catch(() => ensena('No hay conexión', 'Comprueba el internet del móvil y recarga esta página.'));
 </script>
 </body>
 </html>
